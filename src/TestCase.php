@@ -17,9 +17,67 @@ abstract class TestCase extends \Orchestra\Testbench\TestCase
 
     protected $enablesPackageDiscoveries = true;
 
+    /** Whether this process has made sure its parallel worker database exists. */
+    protected static bool $parallelDatabaseEnsured = false;
+
     protected function defineEnvironment($app)
     {
         $app['config']->set('database.connections.mysql.strict', false);
+
+        $this->useParallelWorkerDatabase($app);
+    }
+
+    /**
+     * Point each parallel worker (pest --parallel) at its own database, `{database}_test_{TEST_TOKEN}`,
+     * so that workers do not deadlock on a shared database. The database is created when missing
+     * and migrated by igniter:up in defineDatabaseMigrations(), once per process.
+     */
+    protected function useParallelWorkerDatabase($app): void
+    {
+        $token = $_SERVER['TEST_TOKEN'] ?? getenv('TEST_TOKEN');
+        if ($token === false || $token === null || $token === '') {
+            return;
+        }
+
+        $config = $app['config'];
+        $connection = $config->get('database.default');
+        $key = sprintf('database.connections.%s.database', $connection);
+        $database = $config->get($key);
+
+        if (!is_string($database) || $database === '' || $database === ':memory:') {
+            return;
+        }
+
+        $suffix = '_test_'.$token;
+        if (!str_ends_with($database, $suffix)) {
+            $database .= $suffix;
+        }
+
+        $config->set($key, $database);
+
+        if (!static::$parallelDatabaseEnsured) {
+            $this->createDatabaseIfMissing($config->get('database.connections.'.$connection), $database);
+            static::$parallelDatabaseEnsured = true;
+        }
+    }
+
+    protected function createDatabaseIfMissing(array $config, string $database): void
+    {
+        if (!in_array($config['driver'] ?? null, ['mysql', 'mariadb'], true)) {
+            return;
+        }
+
+        $dsn = !empty($config['unix_socket'])
+            ? sprintf('mysql:unix_socket=%s', $config['unix_socket'])
+            : sprintf('mysql:host=%s;port=%s', $config['host'] ?? '127.0.0.1', $config['port'] ?? 3306);
+
+        $pdo = new \PDO($dsn, $config['username'] ?? null, $config['password'] ?? null);
+        $pdo->exec(sprintf(
+            'CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET %s COLLATE %s',
+            str_replace('`', '``', $database),
+            $config['charset'] ?? 'utf8mb4',
+            $config['collation'] ?? 'utf8mb4_unicode_ci',
+        ));
     }
 
     protected function getPackageProviders($app)
