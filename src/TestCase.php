@@ -2,8 +2,11 @@
 
 namespace SamPoyigi\Testbench;
 
+use Closure;
+use Igniter\Flame\Database\Model;
 use Igniter\Flame\Exception\SystemException;
 use Igniter\Main\Classes\ThemeManager;
+use Igniter\System\Actions\SettingsModel;
 use Igniter\System\Classes\ExtensionManager;
 use Igniter\System\Database\Seeds\DatabaseSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -19,6 +22,27 @@ abstract class TestCase extends \Orchestra\Testbench\TestCase
 
     /** Whether this process has made sure its parallel worker database exists. */
     protected static bool $parallelDatabaseEnsured = false;
+
+    protected function setUp(): void
+    {
+        $this->resetStaticModelState();
+
+        parent::setUp();
+    }
+
+    /**
+     * Reset static state that would otherwise leak between tests. The application is flushed
+     * after each test without being terminated, so core's terminating callbacks never run. A
+     * model booted in an earlier test would not re-register its nicer events (beforeSave,
+     * afterSave...) on the next test's event dispatcher, and settings models would keep
+     * returning cached instances bound to the old application.
+     */
+    protected function resetStaticModelState(): void
+    {
+        Closure::bind(static fn(): array => Model::$eventsBooted = [], null, Model::class)();
+
+        SettingsModel::clearInternalCache();
+    }
 
     protected function defineEnvironment($app)
     {
